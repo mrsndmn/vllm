@@ -61,3 +61,39 @@ The SPS experiment repository owns training/export and MMLU benchmarking. Pin
 both its commit and this vLLM commit in the run manifest. Fresh main's Python and
 Torch requirements and matching compiled extensions apply to this implementation;
 an older installed vLLM is not a substitute for the modified source.
+
+## Zero-window paper SPS language models
+
+`PaperSPSForCausalLM` serves the original GPT-2-tokenized S, M and XL training
+checkpoints. Real and prediction slots share a rotary position. Real keys remain
+visible until EOS, and only the current prediction key is visible to its own
+query. This architecture reads next-token logits from the prediction slot.
+
+Export a trusted training checkpoint with the project PyTorch environment:
+
+```bash
+python tools/export_paper_sps.py /path/to/ckpt_final.pt /path/to/paper-sps-hf --tokenizer /path/to/gpt2
+```
+
+Use the patched vLLM installation on one GPU with the V1 model runner
+(`VLLM_USE_V2_MODEL_RUNNER=0`). The engine queues requests one at a time:
+
+```python
+from vllm import LLM, SamplingParams
+
+model = LLM(
+    model="/path/to/paper-sps-hf", dtype="bfloat16", max_model_len=4096,
+    enforce_eager=True, max_num_seqs=1, max_num_batched_tokens=4096,
+    enable_chunked_prefill=False, enable_prefix_caching=False,
+    async_scheduling=False, attention_config={"backend": "TRITON_ATTN"},
+)
+# Keep all padded vocabulary rows for prompt likelihood normalization.
+# Constrain generation to valid GPT-2 token IDs, as in the training evaluator.
+params = SamplingParams(temperature=0, max_tokens=8,
+                        allowed_token_ids=list(range(50257)))
+print(model.generate(["The capital of France is"], params)[0].outputs[0].text)
+```
+
+For multiple-choice scoring request `prompt_logprobs=1` for each prompt plus
+candidate continuation and read the observed token's log probability at each
+continuation position. Use raw prompt log probabilities.

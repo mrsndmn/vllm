@@ -25,6 +25,7 @@ def _prediction_attention(
     CACHE,
     TABLE,
     POS,
+    START,
     OUT,
     CS0: tl.constexpr,
     CS1: tl.constexpr,
@@ -39,6 +40,8 @@ def _prediction_attention(
     BD: tl.constexpr,
     BP: tl.constexpr,
     BK: tl.constexpr,
+    BOUNDED: tl.constexpr,
+    EXCLUDE_CURRENT: tl.constexpr,
 ):
     row = tl.program_id(0)
     head = tl.program_id(1)
@@ -57,9 +60,10 @@ def _prediction_attention(
     prob = tl.exp(score - maximum)
     norm = tl.sum(prob, 0)
     accum = tl.sum(prob[:, None] * v.to(tl.float32), 0)
-    prefix = tl.load(POS + token) + 1
+    prefix = tl.load(POS + token) + (0 if EXCLUDE_CURRENT else 1)
+    begin = tl.load(START + token) if BOUNDED else 0
     j = tl.arange(0, BK)
-    for start in range(0, prefix, BK):
+    for start in range(begin, prefix, BK):
         index = start + j
         page = tl.load(TABLE + index // PAGE, index < prefix, other=0)
         cache_offsets = (
@@ -85,7 +89,15 @@ def _prediction_attention(
 
 
 def sps_prediction_attention(
-    q, prediction_k, prediction_v, cache, block_table, positions
+    q,
+    prediction_k,
+    prediction_v,
+    cache,
+    block_table,
+    positions,
+    *,
+    doc_starts=None,
+    exclude_current=False,
 ):
     """Attend to real positions <= each prefix plus causal prediction slots.
 
@@ -119,6 +131,7 @@ def sps_prediction_attention(
         cache,
         block_table[0],
         positions,
+        positions if doc_starts is None else doc_starts,
         output,
         *cache.stride(),
         horizons,
@@ -130,5 +143,7 @@ def sps_prediction_attention(
         triton.next_power_of_2(dim),
         triton.next_power_of_2(horizons),
         64,
+        doc_starts is not None,
+        exclude_current,
     )
     return output
