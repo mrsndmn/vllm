@@ -67,7 +67,7 @@ def _prediction_attention(
         index = start + j
         page = tl.load(TABLE + index // PAGE, index < prefix, other=0)
         cache_offsets = (
-            page[:, None] * CS0
+            page[:, None].to(tl.int64) * CS0
             + kvhead * CS1
             + (index[:, None] % PAGE) * CS2
             + d[None, :] * CS3

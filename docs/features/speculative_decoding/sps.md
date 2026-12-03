@@ -76,7 +76,8 @@ python tools/export_paper_sps.py /path/to/ckpt_final.pt /path/to/paper-sps-hf --
 ```
 
 Use the patched vLLM installation on one GPU with the V1 model runner
-(`VLLM_USE_V2_MODEL_RUNNER=0`). The engine queues requests one at a time:
+(`VLLM_USE_V2_MODEL_RUNNER=0`). The engine queues requests one at a time and keeps each request’s KV local.
+External KV connectors cannot restore SPS document boundaries.
 
 ```python
 from vllm import LLM, SamplingParams

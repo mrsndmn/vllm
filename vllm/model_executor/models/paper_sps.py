@@ -24,6 +24,9 @@ class PaperSPSForCausalLM(LlamaForCausalLM):
             s.max_num_seqs,
         ) != (1, 1, 1, 1):
             raise ValueError("Paper SPS requires one GPU and max_num_seqs=1")
+        if vllm_config.kv_transfer_config is not None:
+            # Transferred KV omits the EOS boundary of the cached prefix.
+            raise ValueError("Paper SPS cannot restore document state from external KV")
         if (
             not vllm_config.model_config.enforce_eager
             or s.enable_chunked_prefill
