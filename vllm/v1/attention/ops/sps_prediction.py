@@ -42,6 +42,7 @@ def _prediction_attention(
     BK: tl.constexpr,
     BOUNDED: tl.constexpr,
     EXCLUDE_CURRENT: tl.constexpr,
+    BIDIRECTIONAL: tl.constexpr,
 ):
     row = tl.program_id(0)
     head = tl.program_id(1)
@@ -52,10 +53,13 @@ def _prediction_attention(
     q = tl.load(Q + (row * H + head) * D + d, d < D, other=0)
     p = tl.arange(0, BP)
     offsets = ((token * N + p[:, None]) * HKV + kvhead) * D + d[None, :]
-    k = tl.load(PK + offsets, (p[:, None] <= slot) & (d[None, :] < D), other=0)
-    v = tl.load(PV + offsets, (p[:, None] <= slot) & (d[None, :] < D), other=0)
+    # A causal slot reads itself and the earlier slots of its group; a
+    # bidirectional block reads every trained slot of the group.
+    within = (p < N) if BIDIRECTIONAL else (p <= slot)
+    k = tl.load(PK + offsets, within[:, None] & (d[None, :] < D), other=0)
+    v = tl.load(PV + offsets, within[:, None] & (d[None, :] < D), other=0)
     score = tl.sum(k.to(tl.float32) * q[None, :].to(tl.float32), 1) * SCALE
-    score = tl.where(p <= slot, score, -float("inf"))
+    score = tl.where(within, score, -float("inf"))
     maximum = tl.max(score, 0)
     prob = tl.exp(score - maximum)
     norm = tl.sum(prob, 0)
@@ -98,10 +102,13 @@ def sps_prediction_attention(
     *,
     doc_starts=None,
     exclude_current=False,
+    bidirectional=False,
 ):
-    """Attend to real positions <= each prefix plus causal prediction slots.
+    """Attend to real positions <= each prefix plus the group's prediction slots.
 
-    Supports one unpadded request and the unquantized Triton KV cache layout
+    Prediction slots read themselves and the earlier slots of their group, or
+    every slot of the group under ``bidirectional``. Supports one unpadded
+    request and the unquantized Triton KV cache layout
     [pages, kv_heads, page_size, 2*head_dim]. Prediction KV is never persisted.
     """
     tokens, horizons, heads, dim = q.shape
@@ -145,5 +152,6 @@ def sps_prediction_attention(
         64,
         doc_starts is not None,
         exclude_current,
+        bidirectional,
     )
     return output
